@@ -109,7 +109,9 @@ def test_do_pagamento_a_reorganizacao(con, organizacao, no, pagador):
     # Gasto: a chave está no nó de teste; o Panthera só vê o fluxo.
     vetor = _vetor_no_no(no)
     destino = pagador("getnewaddress")
-    gasto = vetor("sendtoaddress", destino, 0.4)
+    # O nó de teste guarda moedas de rodadas anteriores, que este banco não conhece: gasta só a que acabou de chegar.
+    posicao = next(s["n"] for s in no("getrawtransaction", txid, True)["vout"] if s["scriptPubKey"].get("address") == receber)
+    gasto = vetor("send", {destino: 0.4}, None, "unset", None, {"inputs": [{"txid": txid, "vout": posicao}], "add_inputs": False})["txid"]
     _processar(con, no)
     m = con.execute("SELECT tipo, valor_sats, taxa_sats FROM movimentos WHERE carteira_id = %s AND transacao = %s", (carteira["id"], gasto)).fetchone()
     assert (m["tipo"], m["valor_sats"]) == ("saida", 40_000_000) and m["taxa_sats"] > 0

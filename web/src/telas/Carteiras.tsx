@@ -1,4 +1,4 @@
-import { Alert, Button, Drawer, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Tabs, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Button, Drawer, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Tabs, Text, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 
 import { detalhe, enviar, useDados, usePaginas } from "../api";
@@ -8,16 +8,21 @@ import { colunasDeAlerta, GavetaDoAlerta, type AlertaDaLista } from "./Alertas";
 import { colunasDeMovimento, GavetaDoMovimento, type Movimento } from "./Movimentos";
 
 interface Carteira {
-  id: number; nome: string; rede: string; limite_sats: number | null; estado: string; sincronizada_em: string | null; criada_em: string;
+  id: number; nome: string; rede: string; limite_sats: number | null; isca: boolean; isca_local: string | null; estado: string; sincronizada_em: string | null; criada_em: string;
   tem_descritor: boolean; saldo_sats: number; enderecos: number; usados: number; alertas_abertos: number;
 }
 interface Detalhe {
-  id: number; nome: string; rede: string; descritor: string | null; limite_sats: number | null; estado: string; sincronizada_em: string | null;
+  id: number; nome: string; rede: string; descritor: string | null; limite_sats: number | null; isca: boolean; isca_local: string | null; estado: string; sincronizada_em: string | null;
   enderecos: { endereco: string; ramo: number | null; indice: number | null; usado: boolean; saldo_sats: number }[];
 }
 
 const OPCOES_DE_REDE = Object.entries(REDES).map(([value, label]) => ({ value, label }));
 const paraSats = (v: number | string) => (v === "" || v === null ? null : Math.round(Number(v) * 1e8));
+const AJUDA_DA_ISCA = "Pouco saldo e a seed plantada onde um invasor procuraria. Qualquer gasto dela vira alerta crítico: alguém achou a seed.";
+
+function LocalDaIsca({ valor, aoMudar }: { valor: string; aoMudar: (v: string) => void }) {
+  return <TextInput label="Onde a seed foi plantada" description="Vai no alerta, para saber por onde o invasor entrou." placeholder="Cofre de senhas do financeiro" value={valor} onChange={(e) => aoMudar(e.currentTarget.value)} maxLength={200} />;
+}
 
 function NovaCarteira({ aberta, aoFechar, aoCriar }: { aberta: boolean; aoFechar: () => void; aoCriar: () => void }) {
   const [nome, setNome] = useState("");
@@ -25,18 +30,19 @@ function NovaCarteira({ aberta, aoFechar, aoCriar }: { aberta: boolean; aoFechar
   const [forma, setForma] = useState("descritor");
   const [texto, setTexto] = useState("");
   const [limite, setLimite] = useState<number | string>("");
+  const [isca, setIsca] = useState(false);
+  const [local, setLocal] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
   const criar = async () => {
     setErro(null);
     setEnviando(true);
-    const corpo = forma === "descritor"
-      ? { nome, rede, descritor: texto, limite_sats: paraSats(limite) }
-      : { nome, rede, enderecos: texto.split(/[\s,;]+/).filter(Boolean), limite_sats: paraSats(limite) };
+    const comum = { nome, rede, limite_sats: isca ? null : paraSats(limite), isca, isca_local: isca ? local : null };
+    const corpo = forma === "descritor" ? { ...comum, descritor: texto } : { ...comum, enderecos: texto.split(/[\s,;]+/).filter(Boolean) };
     const r = await enviar("/api/carteiras", corpo).finally(() => setEnviando(false));
     if (!r.ok) { setErro(await detalhe(r)); return; }
-    setNome(""); setTexto(""); setLimite("");
+    setNome(""); setTexto(""); setLimite(""); setIsca(false); setLocal("");
     aoCriar();
   };
 
@@ -54,11 +60,14 @@ function NovaCarteira({ aberta, aoFechar, aoCriar }: { aberta: boolean; aoFechar
           classNames={{ input: "mono" }} autosize minRows={3} maxRows={8} value={texto} onChange={(e) => setTexto(e.currentTarget.value)}
           placeholder={forma === "descritor" ? "wpkh([a1b2c3d4/84h/0h/0h]xpub6C.../<0;1>/*)" : "bc1q..."}
         />
-        <NumberInput label="Limite por saída, em BTC" description="Saída acima disso sobe para alta, mesmo para endereço conferido." value={limite} onChange={setLimite} min={0} decimalScale={8} decimalSeparator="," thousandSeparator="." allowNegative={false} />
+        <Switch label="Carteira isca" description={AJUDA_DA_ISCA} checked={isca} onChange={(e) => setIsca(e.currentTarget.checked)} />
+        {isca ? <LocalDaIsca valor={local} aoMudar={setLocal} /> : (
+          <NumberInput label="Limite por saída, em BTC" description="Saída acima disso sobe para alta, mesmo para endereço conferido." value={limite} onChange={setLimite} min={0} decimalScale={8} decimalSeparator="," thousandSeparator="." allowNegative={false} />
+        )}
         {erro && <Alert color="red" variant="light" p="xs">{erro}</Alert>}
         <Group justify="flex-end">
           <Button variant="subtle" color="gray" onClick={aoFechar}>Cancelar</Button>
-          <Button variant="filled" loading={enviando} disabled={!nome.trim() || !texto.trim()} onClick={criar}>Acompanhar</Button>
+          <Button variant="filled" loading={enviando} disabled={!nome.trim() || !texto.trim() || (isca && !local.trim())} onClick={criar}>Acompanhar</Button>
         </Group>
       </Stack>
     </Modal>
@@ -87,6 +96,33 @@ function Limite({ carteira, aoFechar, aoMudar }: { carteira: Carteira | null; ao
   );
 }
 
+function Isca({ carteira, aoFechar, aoMudar }: { carteira: Carteira | null; aoFechar: () => void; aoMudar: () => void }) {
+  const [local, setLocal] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const salvar = async (isca: boolean) => {
+    const r = await enviar(`/api/carteiras/${carteira!.id}`, { isca, isca_local: isca ? local : null }, "PATCH");
+    if (!r.ok) { setErro(await detalhe(r)); return; }
+    setLocal(""); setErro(null);
+    aoMudar();
+  };
+  return (
+    <Modal opened={carteira !== null} onClose={aoFechar} title={carteira?.isca ? `${carteira.nome} deixa de ser isca` : `Marcar ${carteira?.nome ?? ""} como isca`}>
+      <Stack gap="sm">
+        {carteira?.isca
+          ? <Text size="sm">Gastos desta carteira voltam a seguir as regras normais. A seed continua em <b>{carteira.isca_local}</b>: se ela tem valor, tire de lá.</Text>
+          : <><Text size="sm" c="dimmed">{AJUDA_DA_ISCA}</Text><LocalDaIsca valor={local} aoMudar={setLocal} /></>}
+        {erro && <Alert color="red" variant="light" p="xs">{erro}</Alert>}
+        <Group justify="flex-end">
+          <Button variant="subtle" color="gray" onClick={aoFechar}>Cancelar</Button>
+          {carteira?.isca
+            ? <Button variant="filled" onClick={() => salvar(false)}>Deixar de ser isca</Button>
+            : <Button variant="filled" disabled={!local.trim()} onClick={() => salvar(true)}>Marcar como isca</Button>}
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 function GavetaDaCarteira({ id, aoFechar }: { id: number | null; aoFechar: () => void }) {
   const { dados, erro } = useDados<Detalhe>(id === null ? null : `/api/carteiras/${id}`);
   const [alerta, setAlerta] = useState<number | null>(null);
@@ -107,7 +143,9 @@ function GavetaDaCarteira({ id, aoFechar }: { id: number | null; aoFechar: () =>
               <Stack gap="md">
                 <SimpleGrid cols={{ base: 1, sm: 3 }}>
                   <Numero rotulo="Saldo" valor={`${btcCurto(saldo)} BTC`} />
-                  <Numero rotulo="Limite por saída" valor={dados.limite_sats ? `${btcCurto(dados.limite_sats)} BTC` : "Sem limite"} />
+                  {dados.isca
+                    ? <Numero rotulo="Isca" valor="Qualquer gasto é crítico" detalhe={`seed plantada em ${dados.isca_local}`} />
+                    : <Numero rotulo="Limite por saída" valor={dados.limite_sats ? `${btcCurto(dados.limite_sats)} BTC` : "Sem limite"} />}
                   <Numero rotulo="Rede" valor={REDES[dados.rede] ?? dados.rede} detalhe={dados.estado === "historico" ? "lendo o ponto de partida" : `acompanhando desde ${dados.sincronizada_em ? new Date(dados.sincronizada_em).toLocaleDateString("pt-BR") : "-"}`} />
                 </SimpleGrid>
                 {dados.descritor && <Painel titulo="Descritor"><Codigo valor={dados.descritor} /></Painel>}
@@ -148,6 +186,7 @@ export function Carteiras() {
   const [nova, setNova] = useState(false);
   const [aberta, setAberta] = useState<number | null>(null);
   const [limite, setLimite] = useState<Carteira | null>(null);
+  const [isca, setIsca] = useState<Carteira | null>(null);
   const [remover, setRemover] = useState<Carteira | null>(null);
 
   const confirmarRemocao = async () => {
@@ -169,7 +208,7 @@ export function Carteiras() {
             vazio="Nenhuma carteira ainda."
             aoClicarLinha={(c) => setAberta(c.id)}
             colunas={[
-              { titulo: "Nome", celula: (c) => c.nome },
+              { titulo: "Nome", celula: (c) => (c.isca ? <Group gap={8} wrap="nowrap">{c.nome}<Estado tipo="isca">Isca</Estado></Group> : c.nome) },
               { titulo: "Rede", celula: (c) => REDES[c.rede] ?? c.rede },
               { titulo: "Saldo", alinhar: "right", celula: (c) => <Valor sats={c.saldo_sats} /> },
               { titulo: "Endereços usados", alinhar: "right", celula: (c) => `${numero(c.usados)} de ${numero(c.enderecos)}` },
@@ -178,7 +217,8 @@ export function Carteiras() {
               { titulo: "Cadastrada", celula: (c) => <Data valor={c.criada_em} /> },
               { titulo: "", largura: 40, celula: (c) => <AcoesDaLinha rotulo="Ações da carteira" itens={[
                 { texto: "Abrir", aoClicar: () => setAberta(c.id) },
-                { texto: "Mudar o limite", aoClicar: () => setLimite(c) },
+                ...(c.isca ? [] : [{ texto: "Mudar o limite", aoClicar: () => setLimite(c) }]),
+                { texto: c.isca ? "Deixar de ser isca" : "Marcar como isca", aoClicar: () => setIsca(c) },
                 { texto: "Parar de acompanhar", perigo: true, aoClicar: () => setRemover(c) },
               ]} /> },
             ]}
@@ -187,6 +227,7 @@ export function Carteiras() {
       </Painel>
       <NovaCarteira aberta={nova} aoFechar={() => setNova(false)} aoCriar={() => { setNova(false); recarregar(); }} />
       <Limite carteira={limite} aoFechar={() => setLimite(null)} aoMudar={() => { setLimite(null); recarregar(); }} />
+      <Isca carteira={isca} aoFechar={() => setIsca(null)} aoMudar={() => { setIsca(null); recarregar(); }} />
       <GavetaDaCarteira id={aberta} aoFechar={() => setAberta(null)} />
       <Modal opened={remover !== null} onClose={() => setRemover(null)} title="Parar de acompanhar">
         <Stack gap="sm">

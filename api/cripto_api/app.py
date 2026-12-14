@@ -295,12 +295,21 @@ class NovaCarteira(BaseModel):
     descritor: str | None = Field(default=None, max_length=4000)
     enderecos: list[str] = Field(default_factory=list, max_length=1000)
     limite_sats: int | None = Field(default=None, ge=1)
+    isca: bool = False
+    isca_local: str | None = Field(default=None, max_length=200)
+
+
+def _local_da_isca(isca, local):
+    local = (local or "").strip()
+    if isca and not local:
+        raise HTTPException(status_code=422, detail="Diga onde a seed da isca foi plantada: é o que o alerta vai contar.")
+    return local if isca else None
 
 
 @app.get("/api/carteiras")
 def lista_de_carteiras(ctx: Contexto = Depends(contexto)):
     linhas = ctx.con.execute(
-        """SELECT c.id, c.nome, c.rede, c.limite_sats, c.estado, c.sincronizada_em, c.criada_em, c.descritor IS NOT NULL AS tem_descritor,
+        """SELECT c.id, c.nome, c.rede, c.limite_sats, c.isca, c.isca_local, c.estado, c.sincronizada_em, c.criada_em, c.descritor IS NOT NULL AS tem_descritor,
                   s.saldo_sats, e.enderecos, e.usados, a.alertas_abertos
            FROM carteiras c
            LEFT JOIN LATERAL (SELECT COALESCE(sum(valor_sats), 0) AS saldo_sats FROM saidas WHERE carteira_id = c.id AND gasta_por IS NULL) s ON true
@@ -320,11 +329,13 @@ def criar_carteira(dados: NovaCarteira, ctx: Contexto = Depends(contexto)):
         enderecos = sorted({carteiras.validar_endereco(e, dados.rede) for e in dados.enderecos if e.strip()})
     except carteiras.Recusado as erro:
         raise HTTPException(status_code=422, detail=str(erro)) from None
+    local = _local_da_isca(dados.isca, dados.isca_local)
     organizacao = ctx.usuario["organizacao_id"]
     try:
         with ctx.con.transaction():
-            identificador = ctx.con.execute("INSERT INTO carteiras (organizacao_id, nome, rede, descritor, limite_sats) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-                                            (organizacao, dados.nome.strip(), dados.rede, descritor, dados.limite_sats)).fetchone()["id"]
+            identificador = ctx.con.execute(
+                "INSERT INTO carteiras (organizacao_id, nome, rede, descritor, limite_sats, isca, isca_local) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (organizacao, dados.nome.strip(), dados.rede, descritor, dados.limite_sats, dados.isca, local)).fetchone()["id"]
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail="Já existe uma carteira com este nome.") from None
     with ctx.con.cursor() as cursor:
@@ -338,7 +349,7 @@ def criar_carteira(dados: NovaCarteira, ctx: Contexto = Depends(contexto)):
 
 @app.get("/api/carteiras/{identificador}")
 def carteira(identificador: int, ctx: Contexto = Depends(contexto)):
-    linha = ctx.con.execute("SELECT id, nome, rede, descritor, limite_sats, estado, sincronizada_em, criada_em FROM carteiras WHERE id = %s", (identificador,)).fetchone()
+    linha = ctx.con.execute("SELECT id, nome, rede, descritor, limite_sats, isca, isca_local, estado, sincronizada_em, criada_em FROM carteiras WHERE id = %s", (identificador,)).fetchone()
     if not linha:
         raise HTTPException(status_code=404)
     enderecos = ctx.con.execute(
@@ -351,6 +362,8 @@ def carteira(identificador: int, ctx: Contexto = Depends(contexto)):
 class AjusteDeCarteira(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=80)
     limite_sats: int | None = Field(default=None, ge=0)
+    isca: bool | None = None
+    isca_local: str | None = Field(default=None, max_length=200)
 
 
 @app.patch("/api/carteiras/{identificador}", status_code=204)
@@ -359,6 +372,8 @@ def ajustar_carteira(identificador: int, dados: AjusteDeCarteira, ctx: Contexto 
         ctx.con.execute("UPDATE carteiras SET nome = %s WHERE id = %s", (dados.nome.strip(), identificador))
     if dados.limite_sats is not None:
         ctx.con.execute("UPDATE carteiras SET limite_sats = %s WHERE id = %s", (dados.limite_sats or None, identificador))
+    if dados.isca is not None:
+        ctx.con.execute("UPDATE carteiras SET isca = %s, isca_local = %s WHERE id = %s", (dados.isca, _local_da_isca(dados.isca, dados.isca_local), identificador))
 
 
 @app.delete("/api/carteiras/{identificador}", status_code=204)

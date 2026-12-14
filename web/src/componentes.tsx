@@ -58,7 +58,7 @@ export function Severidade({ valor }: { valor: string }) {
   return <Text span size="xs" fw={500} style={{ color: s.cor, whiteSpace: "nowrap" }}>{icone} {s.texto}</Text>;
 }
 
-const CORES_DE_ESTADO: Record<string, string> = { ativo: "green", acompanhando: "green", confirmada: "green", pronto: "green", mempool: "yellow", historico: "yellow", pendente: "yellow", problema: "red", parado: "red" };
+const CORES_DE_ESTADO: Record<string, string> = { ativo: "green", acompanhando: "green", confirmada: "green", pronto: "green", mempool: "yellow", historico: "yellow", pendente: "yellow", problema: "red", parado: "red", isca: "grape" };
 
 export function Estado({ tipo, children }: { tipo: string; children: ReactNode }) {
   return <Badge variant="light" size="sm" radius="sm" color={CORES_DE_ESTADO[tipo] ?? "gray"} tt="none" fw={500} style={{ minWidth: "max-content" }}>{children}</Badge>;

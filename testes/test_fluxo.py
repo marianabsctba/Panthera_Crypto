@@ -40,6 +40,22 @@ def test_entrada_e_depois_gasto_reconhecido_sem_perguntar_a_ninguem(con, organiz
     assert con.execute("SELECT gasta_por FROM saidas WHERE carteira_id = %s AND transacao = %s", (carteira["id"], "a1" * 32)).fetchone()["gasta_por"] == "a3" * 32
 
 
+def test_isca_varrida_alerta_critico_ainda_na_mempool(con, organizacao):
+    _limpar_filas(con)
+    carteira = criar_carteira(con, organizacao, nome="Isca do backup")
+    con.execute("UPDATE carteiras SET isca = true, isca_local = 'servidor de backup' WHERE id = %s", (carteira["id"],))
+    con.commit()
+    casar(con, "testnet4", [_tx("9a" * 32, [("f0" * 32, 0)], [(RECEBER_0, 20_000)])], "confirmada", bloco=10)
+    con.commit()
+    avaliador.rodada(con)
+    casar(con, "testnet4", [_tx("9b" * 32, [("9a" * 32, 0)], [(FORA, 19_800)])], "mempool")
+    con.commit()
+    avaliador.rodada(con)
+    alertas = con.execute("SELECT severidade, titulo, motivos FROM alertas WHERE carteira_id = %s ORDER BY id", (carteira["id"],)).fetchall()
+    assert [(a["severidade"], a["titulo"]) for a in alertas] == [("baixa", "Entrada na carteira"), ("critica", "Carteira isca usada")]
+    assert "servidor de backup" in alertas[1]["motivos"][0]
+
+
 def test_gasto_dentro_do_mesmo_bloco(con, organizacao):
     _limpar_filas(con)
     carteira = criar_carteira(con, organizacao)

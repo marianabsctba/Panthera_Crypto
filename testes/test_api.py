@@ -51,6 +51,18 @@ def test_carteira_agenda_e_tarefa_de_partida(cliente, pessoa, con):
     assert cliente.get("/api/agenda").json()["enderecos"][0]["rotulo"] == "Exchange"
 
 
+def test_isca_precisa_dizer_onde_a_seed_foi_plantada(cliente, pessoa):
+    _entrar(cliente, pessoa)
+    corpo = {"nome": "Isca", "rede": "testnet4", "enderecos": [FORA], "isca": True}
+    assert cliente.post("/api/carteiras", json=corpo).status_code == 422
+    r = cliente.post("/api/carteiras", json={**corpo, "isca_local": "  cofre de senhas  "})
+    assert r.status_code == 201
+    detalhe = cliente.get(f"/api/carteiras/{r.json()['id']}").json()
+    assert (detalhe["isca"], detalhe["isca_local"]) == (True, "cofre de senhas")
+    assert cliente.patch(f"/api/carteiras/{r.json()['id']}", json={"isca": False}).status_code == 204
+    assert cliente.get(f"/api/carteiras/{r.json()['id']}").json()["isca_local"] is None
+
+
 def test_uma_organizacao_nao_ve_a_outra(cliente, pessoa, con):
     outra_org = con.execute("INSERT INTO organizacoes (nome) VALUES (%s) RETURNING id", (f"vizinha-{uuid.uuid4().hex[:6]}",)).fetchone()["id"]
     vizinha = criar_carteira(con, outra_org, nome="Da vizinha")

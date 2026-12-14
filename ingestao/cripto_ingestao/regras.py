@@ -31,6 +31,8 @@ def avaliar(movimento, carteira, agenda, em_lista):
 
     `agenda` é o conjunto de endereços conferidos e `em_lista` uma função que diz em que lista um endereço está.
     """
+    # Só quem tem a seed gasta da isca, até para mover entre os próprios endereços. Receber, qualquer um recebe.
+    isca = carteira.get("isca") and movimento["tipo"] in ("saida", "interno")
     contrapartes = [c["endereco"] for c in movimento["contrapartes"]]
     motivos = []
     severidade = None
@@ -39,6 +41,10 @@ def avaliar(movimento, carteira, agenda, em_lista):
         nonlocal severidade
         severidade = nivel if severidade is None else mais_grave(severidade, nivel)
         motivos.append(texto)
+
+    if isca:
+        local = carteira.get("isca_local")
+        somar("critica", f"A carteira isca se mexeu: a seed plantada em {local} foi usada" if local else "A carteira isca se mexeu: a seed plantada foi usada")
 
     for endereco in contrapartes:
         lista = em_lista(endereco)
@@ -56,16 +62,20 @@ def avaliar(movimento, carteira, agenda, em_lista):
             somar("alta", "Valor acima do limite da carteira")
         titulo = "Saída da carteira"
     elif movimento["tipo"] == "entrada":
-        iscas = [e for e in contrapartes if any(parecido(e, a) for a in agenda)]
-        if iscas and movimento["valor_sats"] <= POEIRA_SATS:
+        parecidos = [e for e in contrapartes if any(parecido(e, a) for a in agenda)]
+        if parecidos and movimento["valor_sats"] <= POEIRA_SATS:
             somar("media", "Valor mínimo vindo de endereço parecido com um conferido: possível envenenamento de endereço")
             titulo = "Possível envenenamento de endereço"
         else:
             somar("baixa", "Entrada na carteira")
             titulo = "Entrada na carteira"
+    elif isca:
+        titulo = "Movimento interno da carteira"
     else:
         return None
 
-    if severidade == "critica":
+    if isca:
+        titulo = "Carteira isca usada"
+    elif severidade == "critica":
         titulo = "Movimento com endereço em lista"
     return severidade, titulo, motivos

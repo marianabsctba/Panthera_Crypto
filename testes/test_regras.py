@@ -71,3 +71,20 @@ def test_poeira_de_endereco_parecido_e_envenenamento():
 def test_parecido_nao_confunde_o_proprio_nem_outro_qualquer():
     assert not regras.parecido(RECEBER_0, RECEBER_0)
     assert not regras.parecido(RECEBER_0, TROCO_0)
+
+
+def test_isca_que_gasta_e_critica_e_diz_onde_estava_a_seed():
+    isca = {"limite_sats": None, "isca": True, "isca_local": "cofre de senhas do financeiro"}
+    severidade, titulo, motivos = regras.avaliar(_saida(FORA), isca, {FORA}, lambda e: None)
+    assert (severidade, titulo) == ("critica", "Carteira isca usada")
+    assert motivos[0] == "A carteira isca se mexeu: a seed plantada em cofre de senhas do financeiro foi usada"
+
+
+def test_isca_movida_entre_os_proprios_enderecos_tambem_e_critica():
+    m = classificar(_tx([(RECEBER_0, 50_000)], [(TROCO_0, 49_800)]), {RECEBER_0, TROCO_0})
+    assert regras.avaliar(m, {"limite_sats": None, "isca": True}, set(), lambda e: None)[:2] == ("critica", "Carteira isca usada")
+
+
+def test_isca_recebendo_nao_e_invasao():
+    entrada = {"tipo": "entrada", "valor_sats": 50_000, "contrapartes": [{"endereco": FORA}]}
+    assert regras.avaliar(entrada, {"limite_sats": None, "isca": True}, set(), lambda e: None)[:2] == ("baixa", "Entrada na carteira")
